@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/thunderhead", "crates/todod", "crates/repl", "crates/calendar"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+
+# Versions live here so the crates can't drift apart.
+[workspace.dependencies]
+thunderhead = { path = "crates/thunderhead" }
+anyhow = "1.0.105"
+base64 = "0.22"
+chacha20poly1305 = "0.11"
+chrono = "0.4.46"
+chrono-tz = "0.10"
+hmac = "0.12"
+http-body-util = { version = "0.1", features = ["channel"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+iana-time-zone = "0.1"
+jsonschema = { version = "0.68", default-features = false }
+rand = "0.9"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+rustyline = "19.0.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+signal-hook = "0.3"
+tiny_http = "0.12.0"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time"] }
+toml = "1"
+ureq = { version = "2.12", features = ["json"] }
+url = "2"

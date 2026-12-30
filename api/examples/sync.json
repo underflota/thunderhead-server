@@ -1,0 +1,41 @@
+{
+  "now": "2026-12-25 10:00",
+  "time_zone": "America/New_York",
+  "overdue": [
+    {
+      "id": 1, "title": "Pills", "notes": "With food", "due_at": "2026-12-24 21:00",
+      "repeat": "FREQ=DAILY;INTERVAL=1;BYHOUR=21;BYMINUTE=0;DTSTART=2026-12-24",
+      "repeat_text": "every day at 21:00", "category": "health", "actionable": true
+    }
+  ],
+  "today": [
+    {
+      "id": 2, "title": "Dinner", "notes": null, "due_at": "2026-12-25 20:00",
+      "repeat": null, "repeat_text": null, "category": "events", "actionable": true
+    },
+    {
+      "id": 1, "title": "Pills", "notes": "With food", "due_at": "2026-12-25 21:00",
+      "repeat": "FREQ=DAILY;INTERVAL=1;BYHOUR=21;BYMINUTE=0;DTSTART=2026-12-24",
+      "repeat_text": "every day at 21:00", "category": "health", "actionable": false
+    }
+  ],
+  "upcoming": [
+    {
+      "id": 3, "title": "Call the dentist", "notes": null, "due_at": "2026-12-28 09:00",
+      "repeat": null, "repeat_text": null, "category": "health", "actionable": true
+    }
+  ],
+  "undated": [
+    {
+      "id": 4, "title": "Paint the fence", "notes": null, "due_at": null,
+      "repeat": null, "repeat_text": null, "category": "house", "actionable": true
+    }
+  ],
+  "finished_today": [
+    {
+      "id": 5, "title": "Take out the trash", "notes": null, "due_at": "2026-12-25 08:00",
+      "repeat": null, "repeat_text": null, "category": "house", "actionable": false,
+      "outcome": "done"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "server": {"name": "todod", "version": "0.3.0"},
+  "time_zone": "America/New_York",
+  "features": {
+    "chat": {},
+    "speech": {"max_seconds": 30},
+    "groceries": {"aisles": true},
+    "notifications": {}
+  }
+}

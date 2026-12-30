@@ -1,0 +1,43 @@
+[Unit]
+Description=todo-agent daemon (agent, alerts, API)
+After=network-online.target ollama.service whisper.service
+Wants=network-online.target ollama.service
+PartOf=todo-agent.target
+
+[Service]
+User=todo
+Group=todo
+WorkingDirectory=/var/lib/todo-agent
+ExecStart=/usr/local/bin/todod --config /etc/todo-agent/todo.toml
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/todo-agent
+# Reachable from the internet through Tailscale Funnel, so it gets only what it
+# needs: files in its own directory, and the network.
+CapabilityBoundingSet=
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=1G
+
+[Install]
+WantedBy=todo-agent.target

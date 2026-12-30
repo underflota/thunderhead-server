@@ -1,0 +1,13 @@
+{
+  "text": "Which Friday do you mean?",
+  "calls": [],
+  "confirm": false,
+  "question": {
+    "id": "694d1c2f.0",
+    "answers": [
+      {"label": "Fri Jan 1", "value": "2027-01-01 09:00"},
+      {"label": "Fri Jan 8", "value": "2027-01-08 09:00"},
+      {"label": "Never mind", "value": "no"}
+    ]
+  }
+}

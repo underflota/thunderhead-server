@@ -1,0 +1,6 @@
+[Unit]
+Description=todo-agent stack (todod + calendar + Whisper)
+Wants=todod.service calendar.service whisper.service
+
+[Install]
+WantedBy=multi-user.target

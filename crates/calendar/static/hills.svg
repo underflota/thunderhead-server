@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 440" preserveAspectRatio="none">
+<defs><filter id="p" x="-5%" y="-10%" width="110%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".011" numOctaves="4" seed="7"/><feDisplacementMap in="SourceGraphic" scale="36"/><feGaussianBlur stdDeviation="1.4"/></filter></defs>
+<g filter="url(#p)"><path d="M-60 150C180 50 380 80 620 130S1080 40 1290 80 1560 110 1680 70V500H-60Z" fill="#6F9AA0"/><path d="M-60 240C160 160 380 180 640 230S1100 160 1340 200 1580 230 1680 190V500H-60Z" fill="#4B7F7B"/><path d="M-60 335C220 260 450 290 760 335S1240 270 1680 310V500H-60Z" fill="#2F6360"/></g></svg>

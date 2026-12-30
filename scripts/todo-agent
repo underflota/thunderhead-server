@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Start, stop and inspect the todo-agent stack (todod + calendar) on a dev
+# machine. Works on macOS and Linux. On the home server, systemd does this
+# job instead (docs/server.md).
+#
+#   scripts/todo-agent start   [todod|calendar|all]   (default: all)
+#   scripts/todo-agent stop    [todod|calendar|all]
+#   scripts/todo-agent restart [todod|calendar|all]
+#   scripts/todo-agent status
+#   scripts/todo-agent logs    [todod|calendar]       (default: todod; Ctrl-C to quit)
+#   scripts/todo-agent build                          (cargo build --release)
+#   scripts/todo-agent rebuild                        (build, then restart all)
+#   scripts/todo-agent tune [--dry-run] [todod tune options]
+#                       pick the best model for this machine: stops todod,
+#                       downloads/tests candidates (asking first), writes
+#                       todo.local.toml, restarts todod. --dry-run only shows
+#                       the plan.
+#
+# Programs run from the repository root, so they use ./todo.toml and ./todo.db.
+# PID files and logs go in .run/ there. Ollama is separate: on a Mac,
+# `brew services start|stop|restart ollama`.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUN="$ROOT/.run"
+BIN="$ROOT/target/release"
+TODOD_URL="${TODOD_URL:-http://127.0.0.1:8090}"
+OLLAMA_URL="${OLLAMA_URL:-http://127.0.0.1:11434}"
+TOKEN_FILE="${TOKEN_FILE:-$HOME/.config/todo-agent/api_token}"
+STOP_TIMEOUT=30
+
+mkdir -p "$RUN"
+cd "$ROOT"
+
+pidfile() { echo "$RUN/$1.pid"; }
+logfile() { echo "$RUN/$1.log"; }
+
+# Prints the PID if the service is running (and really is that program).
+running_pid() {
+  local f; f="$(pidfile "$1")"
+  [[ -f "$f" ]] || return 1
+  local pid; pid="$(cat "$f")"
+  if kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o command= | grep -q "$BIN/$1"; then
+    echo "$pid"
+  else
+    rm -f "$f"   # stale
+    return 1
+  fi
+}
+
+build() {
+  echo "building (release)..."
+  cargo build --release -p todod -p calendar -p repl
+}
+
+ensure_built() {
+  [[ -x "$BIN/todod" && -x "$BIN/calendar" ]] || build
+}
+
+check_ollama() {
+  if ! curl -fsS -m 3 "$OLLAMA_URL/api/version" >/dev/null 2>&1; then
+    echo "warning: Ollama isn't answering at $OLLAMA_URL"
+    echo "         start it with: brew services start ollama   (Linux: sudo systemctl start ollama)"
+  fi
+}
+
+start_one() {
+  local svc="$1" pid
+  if pid="$(running_pid "$svc")"; then
+    echo "$svc: already running (pid $pid)"
+    return 0
+  fi
+  local args=(--config "$ROOT/todo.toml")
+  nohup "$BIN/$svc" "${args[@]}" >>"$(logfile "$svc")" 2>&1 &
+  echo $! >"$(pidfile "$svc")"
+  pid=$!
+
+  # Wait until it's actually serving (todod may wait up to 30 s for Ollama).
+  local url="$TODOD_URL/health" wait=45
+  if [[ "$svc" == calendar ]]; then url="http://127.0.0.1:8080/"; wait=10; fi
+  for ((i = 0; i < wait * 2; i++)); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "$svc: FAILED to start. Last log lines:"
+      tail -n 15 "$(logfile "$svc")" | sed 's/^/    /'
+      rm -f "$(pidfile "$svc")"
+      return 1
+    fi
+    if curl -fsS -m 1 "$url" >/dev/null 2>&1; then
+      echo "$svc: started (pid $pid)"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "$svc: running (pid $pid) but not answering yet; check: scripts/todo-agent logs $svc"
+}
+
+stop_one() {
+  local svc="$1" pid
+  if ! pid="$(running_pid "$svc")"; then
+    echo "$svc: not running"
+    return 0
+  fi
+  kill -TERM "$pid"
+  # todod finishes an in-flight request first (up to ~25 s).
+  for ((i = 0; i < STOP_TIMEOUT * 10; i++)); do
+    kill -0 "$pid" 2>/dev/null || { rm -f "$(pidfile "$svc")"; echo "$svc: stopped"; return 0; }
+    sleep 0.1
+  done
+  echo "$svc: didn't stop within ${STOP_TIMEOUT}s; killing"
+  kill -KILL "$pid" 2>/dev/null || true
+  rm -f "$(pidfile "$svc")"
+}
+
+services() {
+  case "${1:-all}" in
+    all) echo "todod calendar" ;;
+    todod | calendar) echo "$1" ;;
+    *) echo "unknown service '$1' (todod, calendar or all)" >&2; exit 2 ;;
+  esac
+}
+
+reverse() { local out=""; for w in $1; do out="$w $out"; done; echo "$out"; }
+
+status() {
+  local svc pid
+  for svc in todod calendar; do
+    if pid="$(running_pid "$svc")"; then
+      echo "$svc: running (pid $pid), log: $(logfile "$svc")"
+    else
+      echo "$svc: stopped"
+    fi
+  done
+  if curl -fsS -m 3 "$OLLAMA_URL/api/version" >/dev/null 2>&1; then
+    echo "ollama: running at $OLLAMA_URL"
+  else
+    echo "ollama: NOT answering at $OLLAMA_URL"
+  fi
+  if running_pid todod >/dev/null && [[ -f "$TOKEN_FILE" ]]; then
+    echo
+    curl -fsS -m 10 -H "Authorization: Bearer $(tr -d '[:space:]' <"$TOKEN_FILE")" \
+      "$TODOD_URL/v1/status" | python3 -m json.tool || echo "(todod didn't answer /v1/status)"
+  fi
+}
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  start)
+    ensure_built
+    check_ollama
+    for s in $(services "${1:-all}"); do start_one "$s"; done ;;
+  stop)
+    for s in $(reverse "$(services "${1:-all}")"); do stop_one "$s"; done ;;
+  restart)
+    ensure_built
+    for s in $(reverse "$(services "${1:-all}")"); do stop_one "$s"; done
+    check_ollama
+    for s in $(services "${1:-all}"); do start_one "$s"; done ;;
+  status) status ;;
+  logs)
+    svc="${1:-todod}"; services "$svc" >/dev/null
+    touch "$(logfile "$svc")"; tail -n 50 -f "$(logfile "$svc")" ;;
+  build) build ;;
+  rebuild)
+    build
+    for s in calendar todod; do stop_one "$s"; done
+    check_ollama
+    for s in todod calendar; do start_one "$s"; done ;;
+  tune)
+    build
+    if [[ " $* " == *" --dry-run "* ]]; then
+      args=(); for a in "$@"; do [[ "$a" == --dry-run ]] || args+=("$a"); done
+      exec "$BIN/todod" tune ${args[@]+"${args[@]}"}
+    fi
+    was_running=no
+    if running_pid todod >/dev/null; then was_running=yes; stop_one todod; fi
+    rc=0
+    "$BIN/todod" tune --apply "$@" || rc=$?
+    if [[ $was_running == yes ]]; then start_one todod; fi
+    exit $rc ;;
+  *)
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2 ;;
+esac

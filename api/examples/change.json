@@ -1,0 +1,14 @@
+{
+  "before": {
+    "id": 1, "title": "Pills", "notes": null, "due_at": "2026-12-24 21:00", "status": "open",
+    "created_at": "2026-12-20 12:00",
+    "repeat": "FREQ=DAILY;INTERVAL=1;BYHOUR=21;BYMINUTE=0;DTSTART=2026-12-24",
+    "updated_at": "2026-12-20 12:00", "category": "health"
+  },
+  "after": {
+    "id": 1, "title": "Pills", "notes": null, "due_at": "2026-12-25 21:00", "status": "open",
+    "created_at": "2026-12-20 12:00",
+    "repeat": "FREQ=DAILY;INTERVAL=1;BYHOUR=21;BYMINUTE=0;DTSTART=2026-12-24",
+    "updated_at": "2026-12-25 10:00", "category": "health"
+  }
+}

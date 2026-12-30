@@ -1,0 +1,17 @@
+[package]
+name = "calendar"
+description = "Live-updating web calendar over the task database"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "calendar"
+path = "src/main.rs"
+
+[dependencies]
+thunderhead.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tiny_http.workspace = true

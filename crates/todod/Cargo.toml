@@ -1,0 +1,34 @@
+[package]
+name = "todod"
+description = "The todo-agent daemon: owns the task database, runs the LLM agent (via Ollama), pushes alerts, serves the HTTP API of the apps and the REPL"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "todod"
+path = "src/main.rs"
+
+[dependencies]
+thunderhead.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+chacha20poly1305.workspace = true
+chrono.workspace = true
+hmac.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+signal-hook.workspace = true
+tokio.workspace = true
+toml.workspace = true
+ureq.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true # holds the API to api/openapi.yaml
+serde_yaml_ng.workspace = true
+tiny_http.workspace = true # a stand-in for Ollama and the push relay

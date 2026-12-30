@@ -1,0 +1,2 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 80"><defs><filter id="p" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="2" seed="5"/><feDisplacementMap in="SourceGraphic" scale="3"/></filter></defs>
+<g filter="url(#p)"><rect x="18" y="38" width="54" height="40" fill="#C6CFD2"/><path d="M8 42 45 8 82 42Z" fill="#6C4B52"/><rect x="39" y="54" width="13" height="24" fill="#4A3D3B"/></g></svg>

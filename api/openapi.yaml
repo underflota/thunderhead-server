@@ -1,0 +1,909 @@
+openapi: 3.1.0
+info:
+  title: Thunderhead server
+  version: "1"
+  description: |
+    The API between a todo server (`todod`) and its front ends: the iPhone and
+    watch apps, and the REPL. The server owns the tasks, the model, dates and
+    reminders. Clients show what it sends.
+
+    **Written by hand.** `cargo test` checks the server against it: every
+    endpoint, every request it accepts and every answer in its tests.
+
+    ## Rules for clients
+
+    * **Versions.** Paths start with `/v1`. Within it, endpoints, fields, features,
+      error codes and values in lists are only ever added. **Ignore what you don't
+      know.** Anything else would be `/v2`.
+    * **Features.** Servers differ. Read `GET /v1/config` after pairing and whenever
+      the app opens, and hide what isn't there.
+    * **Tokens.** `Authorization: Bearer TOKEN`, on everything but `/health` and
+      `/v1/pair`. On 401 the device is no longer paired. Send tokens over HTTPS
+      only, and don't follow redirects.
+    * **Times** are wall-clock text, `YYYY-MM-DD HH:MM`, in the server's zone. Show
+      them as they are; don't convert them.
+    * **Retries.** A request that changes something may carry an `Idempotency-Key`
+      (up to 100 characters). Sent again with the same key within ten minutes, it
+      gets the first answer and does nothing. Answers of 500 and up aren't kept.
+    * **Errors** are `{"error": text for people, "code": name for programs}`. The
+      text may change; the codes don't.
+    * **Sizes.** A body may be 64 kB, a recording 1 MB, a pairing request 1 kB.
+servers:
+  - url: https://{host}
+    description: Each user's own server.
+    variables:
+      host: { default: name.example.ts.net }
+security:
+  - token: []
+tags:
+  - name: Server
+  - name: Tasks
+  - name: Chat
+    description: Features `chat` and `speech`.
+  - name: Groceries
+    description: Feature `groceries`.
+  - name: Reminders
+  - name: Devices
+
+paths:
+  /health:
+    get:
+      tags: [Server]
+      summary: Whether the server is up
+      description: Says nothing else, since anyone may ask.
+      security: []
+      responses:
+        "200":
+          description: It is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /v1/config:
+    get:
+      tags: [Server]
+      summary: What this server is set up for
+      description: |
+        It changes only when the server is reconfigured. `/v1/status` says whether
+        things work at the moment.
+      responses:
+        "200":
+          description: The server's features. One that is missing is off.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Config" }
+              examples:
+                everything: { externalValue: examples/config.json }
+                nothing optional: { externalValue: examples/config-minimal.json }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/status:
+    get:
+      tags: [Server]
+      summary: How the server is doing
+      description: For people looking into a problem. Apps should use `/v1/config`.
+      responses:
+        "200":
+          description: Its state now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sync:
+    get:
+      tags: [Tasks]
+      summary: Everything an app's main screen shows
+      responses:
+        "200":
+          description: The lists, each in the order to show it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskList" }
+              examples:
+                a day: { externalValue: examples/sync.json }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/tasks:
+    get:
+      tags: [Tasks]
+      summary: Tasks as they are stored
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, done, all], default: open }
+      responses:
+        "200":
+          description: The tasks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks]
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: "#/components/schemas/Task" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Tasks]
+      summary: Add a task
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewTask" }
+      responses:
+        "200":
+          description: The new task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    patch:
+      tags: [Tasks]
+      summary: Change some of a task's fields
+      description: |
+        A field left out stays as it is; `null` clears it. A repeating task always
+        has a due time, so clearing that gives it the rule's next one.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskChanges" }
+      responses:
+        "200":
+          description: The task as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Tasks]
+      summary: Delete a task, and its history
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/tasks/{id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      tags: [Tasks]
+      summary: Finish or skip the current occurrence
+      description: |
+        `due_at` is the due time the user saw. If the task has moved on since, this is
+        refused (409, `changed`), so a tap on an old screen or notification can't
+        finish the wrong occurrence. A repeating task moves to its next time.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                due_at:
+                  description: "`null` for a task without a date."
+                  oneOf:
+                    - $ref: "#/components/schemas/Time"
+                    - type: "null"
+                outcome:
+                  description: Only a repeating task can be skipped.
+                  enum: [done, skipped]
+      responses:
+        "200":
+          description: The task before and after, to offer Undo.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Change" }
+              examples:
+                a repeating task: { externalValue: examples/change.json }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/tasks/{id}/history:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    delete:
+      tags: [Tasks]
+      summary: Forget that an occurrence was finished
+      description: |
+        For Undo on a repeating task. First put the task back with
+        `PATCH /v1/tasks/{id}` and the `due_at` and `status` it had: if this second
+        request is lost, a stray note in the history is better than a lost task.
+      parameters:
+        - name: due_at
+          in: query
+          required: true
+          description: The occurrence that was finished.
+          schema: { $ref: "#/components/schemas/Time" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/chat:
+    post:
+      tags: [Chat]
+      summary: Say something in plain English
+      description: |
+        Takes seconds, or over a minute if the model has to be loaded. A phone and its
+        watch share one conversation.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatMessage" }
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reply" }
+              examples:
+                done: { externalValue: examples/reply.json }
+                a question: { externalValue: examples/reply-question.json }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/say:
+    post:
+      tags: [Chat]
+      summary: The same, as a recording
+      description: |
+        The server finishes the job even if the connection drops. A recording without
+        words in it gets 422, `no_words`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        description: |
+          16 kHz, mono, 16-bit WAV, no longer than the `max_seconds` in the config.
+        content:
+          audio/wav: {}
+      responses:
+        "200":
+          description: The answer, and what was `heard`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reply" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/groceries:
+    post:
+      tags: [Groceries]
+      summary: Sort a grocery note for a walk through the store
+      description: |
+        May take a minute for a long list the server hasn't seen before. The list
+        isn't kept on the server; what its words mean is.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, description: The note, one item on a line. At most 200 items. }
+      responses:
+        "200":
+          description: The sorted list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroceryList" }
+              examples:
+                with aisles: { externalValue: examples/groceries.json }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/groceries/place:
+    post:
+      tags: [Groceries]
+      summary: Say where an item really is
+      description: |
+        Remembered for this store. With neither `aisle` nor `department`, the server
+        forgets what it knew and looks the item up again next time.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [item]
+              properties:
+                item: { type: string, description: As written in the note. }
+                aisle: { type: integer, minimum: 0 }
+                department: { enum: [produce, deli, bakery, meat, dairy, frozen] }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/alerts/dismissed:
+    post:
+      tags: [Reminders]
+      summary: A notification was swiped away on this device
+      description: |
+        Clears it on the other devices too. The task stays open, and its next reminder
+        still comes. Only for paired devices.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task_id, due_at]
+              properties:
+                task_id: { $ref: "#/components/schemas/Id" }
+                due_at: { $ref: "#/components/schemas/Time" }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/alerts/stream:
+    get:
+      tags: [Reminders]
+      summary: Reminders as they happen
+      description: |
+        Server-Sent Events, for a client that stays connected, such as the REPL. First
+        come the current alerts, then each new one, all as `data: ` and an Alert in
+        JSON. Lines starting with `:` only show that the connection is alive; there is
+        one every 15 seconds.
+      responses:
+        "200":
+          description: A stream that doesn't end.
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/Alert" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/pair:
+    post:
+      tags: [Devices]
+      summary: Swap a code for a token
+      description: |
+        `todod pair-device` on the server shows the code. It works once, for ten minutes
+        and five wrong tries. Don't retry when the answer is lost: get a new code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, description: "Capitals, dashes and spaces don't matter." }
+                name: { type: string, description: "What to call the phone, e.g. in `todod devices`." }
+      responses:
+        "200":
+          description: The phone is paired.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewDevice" }
+              examples:
+                a phone: { externalValue: examples/new-device.json }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/devices:
+    post:
+      tags: [Devices]
+      summary: Get a token for this phone's watch
+      description: Only a phone can ask. Removing the phone removes its watch.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          description: The watch is paired.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewDevice" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/devices/me:
+    delete:
+      tags: [Devices]
+      summary: Unpair this device
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/devices/me/push:
+    put:
+      tags: [Devices, Reminders]
+      summary: Say where this device's notifications go
+      description: |
+        Feature `notifications`. Send it each time the app opens: the address can change,
+        and the server forgets one that Apple says is gone.
+
+        The server encrypts each reminder with `key` and hands it to `relay`, which passes
+        it to Apple without being able to read it. The device gets a push with a field
+        `sealed`: base64 of a 12-byte nonce, the encrypted text and a 16-byte tag
+        (ChaCha20-Poly1305; CryptoKit's `ChaChaPoly.SealedBox(combined:)`). The text is a
+        `Note` in JSON. `api/sealed-notes.json` has examples to test with.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, environment, relay, key]
+              properties:
+                token:
+                  description: The device token from Apple, in hex.
+                  type: string
+                  pattern: "^[0-9A-Fa-f]{32,400}$"
+                environment:
+                  description: "`sandbox` for an app run from Xcode."
+                  enum: [sandbox, production]
+                relay:
+                  description: |
+                    The push relay of the app's developer, who alone can push to the app. No
+                    path, and `https` only.
+                  type: string
+                  examples: ["https://push.example.com"]
+                key:
+                  description: 32 random bytes in base64, made by this device and kept in its Keychain.
+                  type: string
+                  pattern: "^[A-Za-z0-9+/]{43}=$"
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        default: { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: |
+        A paired device's own token. The REPL uses the server's owner token instead,
+        which is refused if the request came through a proxy or Tailscale Funnel.
+
+  parameters:
+    TaskId:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Id" }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      schema: { type: string, maxLength: 100 }
+
+  responses:
+    Done:
+      description: Done. There is nothing to say about it.
+      content:
+        application/json:
+          schema: { type: object }
+    Error:
+      description: It wasn't done.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          examples:
+            a stale tap: { externalValue: examples/error.json }
+
+  schemas:
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error: { type: string, description: For people. }
+        code:
+          description: |
+            | Code | Status | Meaning |
+            |---|---|---|
+            | `bad_request` | 400 | Something in the request is wrong |
+            | `unauthorized` | 401 | No token, or one that isn't valid (any more) |
+            | `forbidden` | 403 | A valid token, but not for this |
+            | `wrong_code` | 403 | The pairing code is wrong, used or expired |
+            | `not_found` | 404 | No such task, or no such endpoint |
+            | `too_slow` | 408 | The request took too long to arrive |
+            | `changed` | 409 | The task isn't as the client last saw it: fetch the list again |
+            | `too_many_devices` | 409 | Remove one first |
+            | `too_long` | 413 | The request is too big |
+            | `no_words` | 422 | There were no words in the recording |
+            | `too_many_requests` | 429 | Only for requests without a valid token |
+            | `internal` | 500 | A fault in the server |
+            | `model_failed` | 502 | The model or speech recognition didn't answer |
+            | `not_set_up` | 503 | This server doesn't have that feature |
+            | `busy` | 503 | Try again shortly |
+          enum:
+            - bad_request
+            - unauthorized
+            - forbidden
+            - wrong_code
+            - not_found
+            - too_slow
+            - changed
+            - too_many_devices
+            - too_long
+            - no_words
+            - too_many_requests
+            - internal
+            - model_failed
+            - not_set_up
+            - busy
+
+    Health:
+      type: object
+      required: [ok]
+      properties:
+        ok: { const: true }
+
+    Config:
+      type: object
+      required: [api, server, time_zone, features]
+      properties:
+        api:
+          type: integer
+          const: 1
+          description: The API's version, as in the paths.
+        server:
+          type: object
+          description: To show to people. Don't decide anything by it.
+          required: [name, version]
+          properties:
+            name: { type: string }
+            version: { type: string }
+        time_zone: { type: string, description: "The zone of every time, e.g. `America/New_York`." }
+        features:
+          type: object
+          description: |
+            One that is missing is off, and its requests get 503, `not_set_up`. One that
+            is there may have settings.
+          properties:
+            chat:
+              type: object
+              description: "`POST /v1/chat`"
+            speech:
+              type: object
+              description: "`POST /v1/say`. Never without `chat`."
+              required: [max_seconds]
+              properties:
+                max_seconds: { type: integer, description: The longest recording to send. }
+            groceries:
+              type: object
+              description: "`/v1/groceries`"
+              required: [aisles]
+              properties:
+                aisles:
+                  type: boolean
+                  description: Whether aisles are looked up in a store. If not, only departments.
+            notifications:
+              type: object
+              description: "`PUT /v1/devices/me/push`. Without it, don't ask to send notifications."
+
+    Status:
+      type: object
+      required:
+        [version, started, time_zone, now, database, model, ollama, speech, agent_busy, devices,
+         notifications, open_tasks, overdue_tasks]
+      properties:
+        version: { type: string }
+        started: { type: string }
+        time_zone: { type: string }
+        now: { type: string, description: With seconds. }
+        database: { type: string }
+        model: { type: [string, "null"] }
+        ollama: { type: string, description: "`ok`, `off`, or what is wrong." }
+        speech: { type: string, description: "`ok`, `off`, or what is wrong." }
+        agent_busy: { type: boolean }
+        devices: { type: integer }
+        notifications: { type: boolean }
+        open_tasks: { type: integer }
+        overdue_tasks: { type: integer }
+
+    Id:
+      type: integer
+      format: int64
+      description: Never used again for another task, even after deleting it.
+
+    Time:
+      type: string
+      pattern: "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$"
+      description: Wall-clock time in the server's zone.
+
+    Category:
+      description: Which icon a task has. Show one you don't know as `other`.
+      enum: [health, house, work, events, other]
+
+    Repeat:
+      type: string
+      description: |
+        A repeat rule: a small part of iCalendar's RRULE, and the date it starts from, e.g.
+        `FREQ=WEEKLY;INTERVAL=1;BYDAY=WE;BYHOUR=18;BYMINUTE=0;DTSTART=2026-12-16`.
+        `FREQ` is `DAILY`, `WEEKLY` (needs `BYDAY`), `MONTHLY` or `YEARLY`; `BYMONTHDAY=-1`
+        is the last day of the month.
+
+    TaskList:
+      type: object
+      required: [now, time_zone, overdue, today, upcoming, undated, finished_today]
+      properties:
+        now: { $ref: "#/components/schemas/Time" }
+        time_zone: { type: string }
+        overdue: { type: array, items: { $ref: "#/components/schemas/ListedTask" } }
+        today:
+          type: array
+          description: Still to come today.
+          items: { $ref: "#/components/schemas/ListedTask" }
+        upcoming:
+          type: array
+          description: After today.
+          items: { $ref: "#/components/schemas/ListedTask" }
+        undated: { type: array, items: { $ref: "#/components/schemas/ListedTask" } }
+        finished_today: { type: array, items: { $ref: "#/components/schemas/ListedTask" } }
+
+    ListedTask:
+      type: object
+      description: |
+        One occurrence of a task. A daily task that is still open from yesterday is in
+        `overdue` and in `today`, with the same `id`.
+      required: [id, title, notes, due_at, repeat, repeat_text, category, actionable]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        title: { type: string }
+        notes: { type: [string, "null"] }
+        due_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        repeat:
+          oneOf:
+            - $ref: "#/components/schemas/Repeat"
+            - type: "null"
+        repeat_text: { type: [string, "null"], description: "The rule in words: \"every Wed at 18:00\"." }
+        category: { $ref: "#/components/schemas/Category" }
+        actionable:
+          type: boolean
+          description: Whether this is the occurrence that can be finished, skipped or edited.
+        outcome:
+          description: Only in `finished_today`.
+          enum: [done, skipped]
+
+    Task:
+      type: object
+      description: A task as it is stored.
+      required: [id, title, notes, due_at, status, created_at, repeat, updated_at, category]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        title: { type: string }
+        notes: { type: [string, "null"] }
+        due_at:
+          description: Of a repeating task, its current occurrence.
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        status: { enum: [open, done] }
+        created_at: { type: string }
+        repeat:
+          oneOf:
+            - $ref: "#/components/schemas/Repeat"
+            - type: "null"
+        updated_at: { type: string }
+        category: { $ref: "#/components/schemas/Category" }
+
+    NewTask:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, maxLength: 500 }
+        notes: { type: [string, "null"] }
+        due_at:
+          description: A repeating task without one gets the rule's first.
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        repeat:
+          oneOf:
+            - $ref: "#/components/schemas/Repeat"
+            - type: "null"
+        category: { $ref: "#/components/schemas/Category" }
+
+    TaskChanges:
+      type: object
+      properties:
+        title: { type: string, maxLength: 500 }
+        notes: { type: [string, "null"] }
+        due_at:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: "null"
+        status: { enum: [open, done] }
+        repeat:
+          oneOf:
+            - $ref: "#/components/schemas/Repeat"
+            - type: "null"
+        category: { $ref: "#/components/schemas/Category" }
+
+    Change:
+      type: object
+      required: [before, after]
+      properties:
+        before: { $ref: "#/components/schemas/Task" }
+        after: { $ref: "#/components/schemas/Task" }
+
+    ChatMessage:
+      type: object
+      description: Either `text`, or an `answer` to a question.
+      properties:
+        text: { type: string }
+        answer:
+          type: object
+          description: A tapped answer. Answering in `text` works too.
+          required: [question, value]
+          properties:
+            question: { type: string, description: The question's `id`. }
+            value: { type: string, description: The chosen answer's `value`. }
+        focus_task:
+          type: [integer, "null"]
+          format: int64
+          description: The task that "it" means, for a reply to a notification.
+        session:
+          type: [string, "null"]
+          description: Names a conversation. Only for the owner token; ignored from devices.
+
+    Reply:
+      type: object
+      required: [text, calls, confirm, question]
+      properties:
+        text: { type: string, description: What to show. }
+        question:
+          description: Set if the text is a question with answers to choose from.
+          oneOf:
+            - $ref: "#/components/schemas/Question"
+            - type: "null"
+        heard: { type: string, description: What was understood of a recording. }
+        confirm: { type: boolean, description: "The question is \"Did you mean …?\"." }
+        calls:
+          type: array
+          description: What the model did, for debugging. Don't rely on its contents.
+          items:
+            type: object
+            required: [name, args]
+            properties:
+              name: { type: string }
+              args: {}
+
+    Question:
+      type: object
+      required: [id, answers]
+      properties:
+        id: { type: string }
+        answers:
+          type: array
+          items:
+            type: object
+            required: [label, value]
+            properties:
+              label: { type: string, description: For a button. }
+              value: { type: string, description: What to send back. }
+
+    GroceryList:
+      type: object
+      required: [store, groups, meals, problem]
+      properties:
+        store:
+          description: Whose aisles these are, if known.
+          oneOf:
+            - type: object
+              required: [name, address]
+              properties:
+                name: { type: string }
+                address: { type: string, description: On one line. }
+            - type: "null"
+        groups:
+          type: array
+          description: In the order of the walk.
+          items:
+            type: object
+            required: [title, elsewhere, items]
+            properties:
+              title: { type: string, description: "e.g. \"Aisle 9\" or \"Produce\"." }
+              elsewhere: { type: boolean, description: To buy in another store. }
+              items:
+                type: array
+                items:
+                  type: object
+                  required: [text, done, meaning, product]
+                  properties:
+                    text: { type: string, description: As written in the note. }
+                    done: { type: boolean, description: Checked off in the note. }
+                    meaning:
+                      type: [string, "null"]
+                      description: What it was taken to mean, if that isn't what it says.
+                    product:
+                      type: [string, "null"]
+                      description: The product whose place was used, to show up a wrong match.
+        meals: { type: array, items: { type: string } }
+        problem: { type: [string, "null"], description: "Why some places are missing, for people." }
+
+    Alert:
+      type: object
+      description: A reminder, as the REPL gets it.
+      required: [task_id, title, due_at, minutes, tier, headline, message, repeats, category]
+      properties:
+        task_id: { $ref: "#/components/schemas/Id" }
+        title: { type: string }
+        due_at: { $ref: "#/components/schemas/Time" }
+        minutes: { type: integer, description: Since it was due. Negative for an event still to come. }
+        tier: { type: integer, minimum: 0, maximum: 3, description: "0 is gentle, 3 an alarm." }
+        headline: { type: string }
+        message: { type: string }
+        repeats: { type: boolean }
+        category: { $ref: "#/components/schemas/Category" }
+
+    Note:
+      description: What a push has inside once it is decrypted.
+      oneOf:
+        - type: object
+          description: A notification to show.
+          required: [title, body, badge]
+          properties:
+            title: { type: string }
+            body: { type: string, description: May have several lines. }
+            badge: { type: integer, description: Overdue tasks. }
+            category: { enum: [TASK, REPEATING_TASK], description: "Which buttons: only a repeating task has Skip." }
+            icon: { $ref: "#/components/schemas/Category" }
+            task_id: { $ref: "#/components/schemas/Id" }
+            due_at: { $ref: "#/components/schemas/Time" }
+        - type: object
+          description: |
+            Remove the notifications of these tasks, except any that came after `at`. Comes
+            in a background push.
+          required: [clear, at]
+          properties:
+            clear:
+              type: array
+              items:
+                type: object
+                required: [task_id, due_at]
+                properties:
+                  task_id: { $ref: "#/components/schemas/Id" }
+                  due_at: { $ref: "#/components/schemas/Time" }
+            at: { type: integer, description: Seconds since 1970. }
+
+    NewDevice:
+      type: object
+      required: [token, device]
+      properties:
+        token: { type: string, description: Keep it safe. The server can't show it again. }
+        device:
+          type: object
+          required: [id, name, kind, paired_at, last_used]
+          properties:
+            id: { type: integer, format: int64 }
+            name: { type: string }
+            kind: { enum: [phone, watch] }
+            paired_at: { $ref: "#/components/schemas/Time" }
+            last_used: { $ref: "#/components/schemas/Time" }

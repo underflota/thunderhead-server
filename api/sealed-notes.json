@@ -1,0 +1,17 @@
+{
+  "key": "yYf/2Tccfux0B1VAPdBFnHfBJ5HMmLRQWxOAN76hJEM=",
+  "notes": [
+    {
+      "sealed": "W+xzs4PyLBoHhuQa/+L7xNLxXvjRnUmieunNpfUBnokSmm+ZKEVfNX2h8KMWgvKWweWctpPiBeABoSpyohvVBNEWf5uY+fQbB5dpiD8pPE89YqWl5WLmyBESBvoLxe7MQTOXdLshrd00nofy9wicBL5D1T8JInlBp/VL2NXhJE6iQPD+XHITnJ7Qkzp9R9dKJHHLF9lJ/ho6ycDBGSYMQFplcJxIT9VbWw==",
+      "note": {"badge":2,"body":"Now.\ndue now","category":"REPEATING_TASK","due_at":"2026-12-14 09:00","icon":"house","task_id":3,"title":"Walk Jax 🐕"}
+    },
+    {
+      "sealed": "AXVDjaOIpxSWxx4cN4+poctvPZXp54ZJwXkrsxxCsbK7Dk/D3PQXprFOLXoUA0VcB8E0psbdkDEK3FnWmxszUOZ9TqJX9wgNg71Dkk9qSOU17Xam0w58Itq0rIMAzUD+sjs2NfPeBHqMhOLtUA==",
+      "note": {"badge":0,"body":"🔔 Other: Tue Dentist","title":"🗓️ Next week: 1 to do"}
+    },
+    {
+      "sealed": "FV6kpnoci0jJ56k1TAaprrhOSCvnbrsDisq3SEgjCErkRS4j3wPnlWJUbbL01e/LjGisfR7rZDIsbDVaLyh0HJPQ+rfdAW493moPkjA5gw93R4kDM3FP6sR6m6UWbSzDag==",
+      "note": {"at":1797264000,"clear":[{"due_at":"2026-12-14 09:00","task_id":3}]}
+    }
+  ]
+}

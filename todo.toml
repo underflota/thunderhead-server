@@ -1,0 +1,135 @@
+# Configuration shared by todod, the REPL and the calendar.
+#
+# Each program reads only the sections it needs. Lookup order:
+#   --config PATH  >  ./todo.toml  >  built-in copy of this file.
+# Then todo.local.toml beside it, if present, overrides single settings for
+# one machine: `todod tune` writes the model there, and scripts/deploy.sh a
+# server's paths and addresses.
+# Secrets (the API token, Kroger's) are never stored here: this file is
+# committed and compiled into the binaries. They live in separate files.
+#
+# Changes take effect when the program restarts.
+
+[database]
+# SQLite file, owned by todod (the calendar uses it too). Relative paths are
+# relative to the directory the program starts in.
+path = "todo.db"
+
+[time]
+# Every program uses this zone for "now", e.g. "America/New_York". Due times are
+# stored as wall-clock times in it. "" = this machine's own zone; a server's is
+# often UTC, so scripts/deploy.sh sets yours in todo.local.toml.
+zone = ""
+
+# ---------------------------------------------------------------------------
+# todod: the daemon
+# ---------------------------------------------------------------------------
+
+[daemon]
+# Where the HTTP API listens. 127.0.0.1 = this machine only; 0.0.0.0 = every
+# interface (what scripts/deploy.sh sets on a server); or one LAN address.
+bind = "127.0.0.1:8090"
+# Bearer token for the API. Created (random, mode 0600) on first start if
+# missing; the REPL reads the same file via [client] token_file.
+api_token_file = "~/.config/todo-agent/api_token"
+# The address phones use from anywhere, shown by `todod pair-device`.
+public_url = ""
+
+[llm]
+# Ollama. Keep it on localhost; it has no authentication. "" = no model: the
+# lists, editing and reminders still work, but not chat, speech or groceries.
+url = "http://127.0.0.1:11434"
+# Non-thinking Qwen3 4B (2507 instruct). Good at tool calls and fast enough
+# on small machines (~1.5 s/request on an M1's GPU, ~5 s on a CPU). Thinking
+# models (e.g. "qwen3:4b") are far too slow here. On a bigger machine,
+# `scripts/todo-agent tune` picks a better model and records it in
+# todo.local.toml.
+model = "qwen3:4b-instruct"
+num_ctx = 4096
+# Cap on generated tokens per model turn. Tool calls need ~30.
+max_tokens = 256
+# -1: Ollama decides (uses the Mac's GPU). 0: CPU only.
+num_gpu = -1
+timeout_secs = 120
+
+[speech]
+# whisper.cpp's server, which turns recordings from the watch into text. Keep
+# it on localhost; it has no authentication. "" = off. scripts/deploy.sh
+# installs one and sets this.
+url = ""
+
+[agent]
+# Model turns per request before giving up (each turn = one tool round-trip).
+max_steps = 4
+# Earlier exchanges remembered per conversation (the REPL and each device are
+# separate conversations), so "move it to friday" works as a follow-up.
+history_turns = 6
+# A conversation unused this long is forgotten (it's cheaper to start over).
+idle_reset_minutes = 30
+# When a task is due if you give no time: today, or tomorrow once this is less
+# than two hours away. "Someday" or "no date" still means no date. "" = off.
+default_due = "18:00"
+
+# Whether the iPhone and watch apps get notifications. Each app names the relay
+# that passes them on to Apple, and nobody but the device can read them.
+[push]
+enabled = true
+
+# How often to nag, in minutes after the due time. A "push" is a
+# notification (your phone buzzes): one at each push_at, then every
+# then_every minutes after the last one (0 = no more).
+
+# The iPhone and watch apps.
+[alerts.app]
+push_at = [0, 10, 30, 60]
+then_every = 180
+# No pushes in this window; anything owed is sent once it ends. "" = none.
+quiet_hours = "22:00-08:00"
+# A morning notification with the day's tasks by type, and what's overdue.
+# Sent at this time even in quiet hours. "" = none.
+summary_at = "07:30"
+# The same for the week that starts on the next Monday (or that day). "" = none.
+week_summary_at = "sun 18:00"
+
+# Events (dinners, appointments) are also announced this many minutes ahead:
+# a day and an hour. One that would fall in quiet hours goes out just before
+# they begin. [] = none.
+[alerts.events]
+before = [1440, 60]
+
+[alerts.repl]
+# The REPL prints a line at each push. [0] + 1 = every minute.
+push_at = [0]
+then_every = 1
+
+# Sorting a grocery note into the order of a walk through the store.
+[groceries]
+enabled = true
+# The store to look things up in, Kroger or one of its other names: its number,
+# from `todod stores ZIP`. "" = no aisles, only departments.
+store = ""
+# The walk: departments, and "aisles" for the numbered ones.
+order = ["produce", "deli", "bakery", "meat", "aisles", "dairy", "frozen"]
+# A line with one of these names starts a list of things to buy there instead.
+other_stores = ["Target", "Costco", "Walmart", "Trader Joe's", "Whole Foods", "Sprouts", "Safeway"]
+# An application from https://developer.kroger.com with the Products and Locations
+# APIs. Its secret goes in the file, never here. "" = no aisles.
+kroger_client_id = ""
+kroger_secret_file = "~/.config/todo-agent/kroger_secret"
+
+# ---------------------------------------------------------------------------
+# Clients
+# ---------------------------------------------------------------------------
+
+[client]
+# Where the REPL finds todod, and the API token file (copy it from the server).
+server = "http://127.0.0.1:8090"
+token_file = "~/.config/todo-agent/api_token"
+
+[calendar]
+# 127.0.0.1 = this machine only; 0.0.0.0 = every interface. No login.
+bind = "127.0.0.1"
+port = 8080
+# Whether the page can change tasks. Unset: only while bind is this machine
+# alone. true with an open bind lets anyone on the network edit and delete.
+# allow_edits = true

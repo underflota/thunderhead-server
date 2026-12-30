@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-version="{{PAGE_VERSION}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3E6A88">
+<title>thunderhead</title>
+<link rel="icon" id="favicon" href="data:,">
+<link rel="preload" href="/fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/fraunces-soft.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="sky" aria-hidden="true">
+  <div class="thunderhead"></div>
+  <div class="band far"></div>
+  <div class="band mid"></div>
+  <div class="beam"></div>
+  <div class="bolt"><svg viewBox="0 0 60 260"><path d="M34 0 18 92 36 96 12 180 28 184 4 260 52 150 34 146 56 66 36 62Z"/></svg></div>
+  <div class="hills"></div>
+  <div class="tree t1"></div><div class="tree t2"></div>
+  <div class="house"></div>
+  <div class="puddles"><i></i><i></i><i></i><i></i></div>
+  <div class="band near"></div>
+  <div class="shade"></div>
+  <div class="orb"></div>
+  <i class="window"></i>
+  <div class="rain back"></div>
+  <div class="flash"></div>
+</div>
+<div id="rain-front" aria-hidden="true"><div class="rain front"></div></div>
+<div id="fx" aria-hidden="true"></div>
+<div class="app">
+  <aside class="side" aria-label="Navigation">
+    <div class="brand"><button type="button" class="mark" data-mascot aria-label="Ask the cloud how things are going"></button><span>thunderhead</span></div>
+    <p id="forecast" class="forecast"></p>
+    <div id="mini" class="mini"></div>
+    <div class="side-foot">
+      <button class="icon-btn" data-act="theme" aria-label="Switch between light and dark theme" title="Switch theme"><svg class="i"><use href="#i-theme"/></svg></button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="top-title">
+        <button type="button" class="mark phone-mark" data-mascot aria-label="Ask the cloud how things are going"></button>
+        <h1 id="title"></h1>
+        <div class="pager">
+          <button class="icon-btn" data-act="prev" aria-label="Previous"><svg class="i"><use href="#i-left"/></svg></button>
+          <button class="btn ghost today-btn" data-act="today">Today</button>
+          <button class="icon-btn" data-act="next" aria-label="Next"><svg class="i"><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+      <div class="top-tools">
+        <div id="viewseg" class="seg" role="group" aria-label="Calendar view"></div>
+        <button class="icon-btn bell" data-act="alerts" aria-label="Reminders"><svg class="i"><use href="#i-bell"/></svg><b id="bell-badge"></b></button>
+        <button class="search-trigger" data-act="search" aria-label="Search tasks"><svg class="i"><use href="#i-search"/></svg><span>Search</span><kbd>/</kbd></button>
+        <button class="icon-btn only-narrow" data-act="theme" aria-label="Switch between light and dark theme"><svg class="i"><use href="#i-theme"/></svg></button>
+        <button class="icon-btn only-medium upcoming-btn" data-act="upcoming" aria-label="Upcoming today"><svg class="i"><use href="#i-clock"/></svg><b id="upcoming-badge"></b></button>
+        <button class="btn primary new-btn" data-act="new"><svg class="i"><use href="#i-plus"/></svg><span>New task</span></button>
+      </div>
+    </header>
+    <section id="kpis" class="kpis" aria-label="Summary"></section>
+    <section id="cal" class="cal" aria-live="off"></section>
+  </main>
+
+  <aside id="upcoming" class="upcoming" aria-label="Upcoming today"></aside>
+  <div id="scrim" class="scrim" data-act="close-upcoming"></div>
+</div>
+
+<nav class="tabs" aria-label="Views">
+  <button data-view="month"><svg class="i"><use href="#i-month"/></svg><span>Month</span></button>
+  <button data-view="week"><svg class="i"><use href="#i-week"/></svg><span>3 Day</span></button>
+  <button data-view="agenda"><svg class="i"><use href="#i-list"/></svg><span>Agenda</span></button>
+  <button data-act="upcoming" class="upcoming-btn"><svg class="i"><use href="#i-clock"/></svg><span>Upcoming</span><b id="upcoming-badge-m"></b></button>
+</nav>
+<button class="fab" data-act="new" aria-label="New task"><svg class="i"><use href="#i-plus"/></svg></button>
+
+<dialog id="editor" class="sheet" aria-labelledby="ed-title"></dialog>
+<dialog id="choose" class="modal"></dialog>
+<dialog id="daypop" class="modal daypop"></dialog>
+<dialog id="palette" class="modal palette"></dialog>
+<dialog id="alertdlg" class="modal alertdlg" aria-label="Reminders"></dialog>
+<div id="alerts" class="alerts" aria-label="Reminders"></div>
+<div id="alerts-say" class="sr-only" role="status" aria-live="polite"></div>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<div id="holder" hidden></div>
+<div id="bubble" class="bubble" role="status" hidden></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 3l4 4-4 4M21 7H8a4 4 0 0 0-4 4M7 21l-4-4 4-4M3 17h13a4 4 0 0 0 4-4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 5v9M12 18.5v.5"/></symbol>
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 6l9 6-9 6zM19 6v12"/></symbol>
+  <symbol id="i-miss" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M6.5 6.5l11 11"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21.5h4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-month" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 5v15M15 5v15"/></symbol>
+  <symbol id="i-week" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M9.5 5v15M14.5 5v15"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></symbol>
+  <symbol id="i-drag" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></symbol>
+</defs></svg>
+<script src="/app.js" defer></script>
+</body>
+</html>

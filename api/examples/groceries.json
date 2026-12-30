@@ -1,0 +1,22 @@
+{
+  "store": {"name": "Corner Market", "address": "1 Main St, Springfield"},
+  "groups": [
+    {
+      "title": "Produce", "elsewhere": false,
+      "items": [{"text": "Limes", "done": true, "meaning": null, "product": null}]
+    },
+    {
+      "title": "Aisle 9", "elsewhere": false,
+      "items": [
+        {"text": "Other chips", "done": false, "meaning": "tortilla chips",
+         "product": "Restaurant Style Tortilla Chips"}
+      ]
+    },
+    {
+      "title": "Hardware store", "elsewhere": true,
+      "items": [{"text": "Light bulbs", "done": false, "meaning": null, "product": null}]
+    }
+  ],
+  "meals": ["Tacos"],
+  "problem": null
+}

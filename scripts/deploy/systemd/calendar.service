@@ -1,0 +1,19 @@
+[Unit]
+Description=todo-agent calendar (read-only web view)
+After=todod.service
+PartOf=todo-agent.target
+
+[Service]
+User=todo
+Group=todo
+WorkingDirectory=/var/lib/todo-agent
+ExecStart=/usr/local/bin/calendar --config /etc/todo-agent/todo.toml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=todo-agent.target
