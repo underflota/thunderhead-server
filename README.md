@@ -1,4 +1,4 @@
-# todo-agent
+# thunderhead-server
 
 A private todo list you talk to in plain English, from a terminal, an
 iPhone or an Apple Watch.
