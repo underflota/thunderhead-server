@@ -1,7 +1,7 @@
 # Design
 
 How todo-agent is built and **why**: the assumptions, what was measured, and
-what was tried and dropped. Usage is in the [README](../README.md);
+what was tried and dropped. Usage is in [using.md](using.md);
 deployment and operations are in
 [server.md](server.md); known gaps are in
 [future.md](future.md).

@@ -214,8 +214,8 @@ next_steps() {
   echo "Manage:    sudo systemctl start|stop|restart|status todo-agent.target   (on $host)"
   echo "Logs:      journalctl -u todod -f"
   echo "Settings:  /etc/todo-agent/todo.local.toml, then restart"
-  echo "REPL here: README.md, \"Using the REPL against the deployed server\""
-  echo "Phone:     sudo -u todo todod pair-device --config /etc/todo-agent/todo.toml   (needs a public address: README.md)"
+  echo "REPL here: docs/server.md, \"Using the REPL against the server\""
+  echo "Phone:     sudo -u todo todod pair-device --config /etc/todo-agent/todo.toml   (needs a public address: docs/server.md)"
   if [[ "$(fact ufw)" == yes ]]; then
     echo "Firewall:  ufw is on; to reach both ports from your network, on $host:"
     for port in 8080 8090; do
