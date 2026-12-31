@@ -60,6 +60,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/v1/tasks/{id}/history"),
     ("POST", "/v1/groceries"),
     ("POST", "/v1/groceries/place"),
+    ("GET", "/v1/groceries/stores"),
     ("POST", "/v1/alerts/dismissed"),
     ("POST", "/v1/devices"),
     ("PUT", "/v1/devices/me/push"),
@@ -105,6 +106,8 @@ pub enum Code {
     Internal,
     /// The model, or Whisper, didn't do its part.
     ModelFailed,
+    /// Kroger didn't answer.
+    StoresFailed,
     /// This server doesn't have that feature (`/v1/config`).
     NotSetUp,
     Busy,
@@ -234,6 +237,8 @@ struct Dismissed {
 #[derive(Deserialize)]
 struct Shopping {
     text: String,
+    #[serde(default)]
+    store: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -243,6 +248,20 @@ struct WhereItIs {
     aisle: Option<u32>,
     #[serde(default)]
     department: Option<Department>,
+    #[serde(default)]
+    store: Option<String>,
+}
+
+/// It becomes part of an address at Kroger, so nothing else may get through.
+fn check_store(id: Option<&str>) -> std::result::Result<Option<&str>, Refusal> {
+    match id {
+        Some(id)
+            if !(1..=20).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        {
+            refuse(400, Code::BadRequest, "That isn't a store's id.")
+        }
+        id => Ok(id),
+    }
 }
 
 #[derive(Deserialize)]
@@ -363,8 +382,9 @@ impl Api {
                 if b.text.trim().is_empty() {
                     return refuse(400, Code::BadRequest, "text is missing.");
                 }
+                let store = check_store(b.store.as_deref())?;
                 let groceries = self.groceries()?;
-                match groceries.sort(&open()?, &b.text) {
+                match groceries.sort(&open()?, &b.text, store) {
                     Err(e) if e.is::<TooManyItems>() => {
                         refuse(400, Code::BadRequest, format!("{e}"))
                     }
@@ -380,8 +400,30 @@ impl Api {
                     .aisle
                     .map(Place::Aisle)
                     .or(b.department.map(Place::Department));
-                self.groceries()?.correct(&open()?, &b.item, place)?;
+                let store = check_store(b.store.as_deref())?;
+                self.groceries()?.correct(&open()?, &b.item, place, store)?;
                 Ok(Value::Null)
+            }
+            ("GET", ["groceries", "stores"]) => {
+                let degrees = |name, most: f64| {
+                    let n: Option<f64> = param(&call.query, name).and_then(|v| v.parse().ok());
+                    n.filter(|n| n.abs() <= most) // not NaN either
+                };
+                let (Some(lat), Some(lon)) = (degrees("lat", 90.0), degrees("lon", 180.0)) else {
+                    return refuse(400, Code::BadRequest, "lat and lon must be in degrees.");
+                };
+                match self.groceries()?.stores_near(lat, lon) {
+                    Some(Ok(stores)) => Ok(json!({"stores": stores})),
+                    Some(Err(e)) => {
+                        log!("groceries: {e:#}");
+                        refuse(502, Code::StoresFailed, "Kroger couldn't be reached.")
+                    }
+                    None => refuse(
+                        503,
+                        Code::NotSetUp,
+                        "This server isn't set up to look for stores.",
+                    ),
+                }
             }
             ("POST", ["alerts", "dismissed"]) => {
                 let d = device(caller)?;
@@ -465,7 +507,7 @@ impl Api {
             }
         }
         if let Some(g) = &self.groceries {
-            features["groceries"] = json!({"aisles": g.has_aisles()});
+            features["groceries"] = json!({"aisles": g.has_aisles(), "stores": g.has_stores()});
         }
         if self.notifications {
             features["notifications"] = json!({});
@@ -1025,6 +1067,72 @@ pub mod tests {
     }
 
     #[test]
+    fn stores_are_found_and_chosen() {
+        let (address, seen) = crate::groceries::tests::server(|url, _| {
+            let there = json!({"latitude": 39.8, "longitude": -89.6});
+            let store = json!({"locationId": "62000002", "name": "Hilltop Market",
+                "address": {"addressLine1": "80 Oak Ave"}, "geolocation": there});
+            match url {
+                u if u.contains("/oauth2/") => (200, json!({"access_token": "t"})),
+                u if u.contains("/locations?") => (200, json!({"data": [store]})),
+                u if u.contains("/locations/") => (200, json!({"data": store})),
+                _ => (500, json!({})),
+            }
+        });
+        let mut f = fixture();
+        Arc::get_mut(&mut f.api).unwrap().groceries =
+            Some(crate::groceries::tests::groceries(&address, true));
+        let phone = f.phone();
+        let send = |request: &str, body: Value| f.send(&phone, request, body, None);
+        let config = send("GET /config", json!({})).1;
+        assert_eq!(config["features"]["groceries"]["stores"], json!(true));
+
+        let (status, found) = send("GET /groceries/stores?lat=39.81&lon=-89.64", json!({}));
+        assert_eq!(
+            (status, &found["stores"][0]["id"]),
+            (200, &json!("62000002"))
+        );
+        let asked = seen.lock().unwrap().join(" ");
+        assert!(asked.contains("filter.lat.near=39.81"), "{asked}");
+        for bad in [
+            "",
+            "?lat=39.8",
+            "?lat=91&lon=0",
+            "?lat=NaN&lon=0",
+            "?lat=x&lon=0",
+        ] {
+            let request = format!("GET /groceries/stores{bad}");
+            assert_eq!(send(&request, json!({})).0, 400, "{bad}");
+        }
+
+        let place = json!({"item": "chips", "aisle": 9, "store": "62000002"});
+        assert_eq!(send("POST /groceries/place", place).0, 200);
+        let note = |store: &str| json!({"text": "Chips", "store": store});
+        let list = send("POST /groceries", note("62000002")).1;
+        assert_eq!(list["store"]["id"], "62000002");
+        assert_eq!(list["groups"][0]["title"], "Aisle 9");
+        for bad in ["", "../products", "6200 001", "123456789012345678901"] {
+            assert_eq!(send("POST /groceries", note(bad)).0, 400, "{bad}");
+            let place = json!({"item": "chips", "store": bad});
+            assert_eq!(send("POST /groceries/place", place).0, 400, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_store_search_can_fail() {
+        let mut f = fixture();
+        let down = crate::groceries::tests::groceries("http://127.0.0.1:9", true);
+        Arc::get_mut(&mut f.api).unwrap().groceries = Some(down);
+        let r = f.send(
+            &f.phone(),
+            "GET /groceries/stores?lat=1&lon=1",
+            json!({}),
+            None,
+        );
+        assert_eq!((r.0, &r.1["code"]), (502, &json!("stores_failed")));
+    }
+
+    #[test]
     fn a_repeated_request_runs_once() {
         let f = fixture();
         let (phone, other) = (f.phone(), f.phone());
@@ -1092,7 +1200,7 @@ pub mod tests {
         let features = json!({
             "chat": {},
             "speech": {"max_seconds": 30},
-            "groceries": {"aisles": false},
+            "groceries": {"aisles": false, "stores": false},
             "notifications": {},
         });
         assert_eq!(config["features"], features);
@@ -1111,6 +1219,7 @@ pub mod tests {
             ("POST /say", json!({})),
             ("POST /groceries", json!({"text": "Milk"})),
             ("POST /groceries/place", json!({"item": "Milk"})),
+            ("GET /groceries/stores?lat=39.8&lon=-89.6", json!({})),
             ("PUT /devices/me/push", push),
         ] {
             let (status, answer) = send(request, body);

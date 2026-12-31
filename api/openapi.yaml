@@ -300,6 +300,7 @@ paths:
               required: [text]
               properties:
                 text: { type: string, description: The note, one item on a line. At most 200 items. }
+                store: { type: string, pattern: "^[A-Za-z0-9]{1,20}$", description: "The `id` of the store to sort it for. Without it, the one in the server's settings." }
       responses:
         "200":
           description: The sorted list.
@@ -315,7 +316,7 @@ paths:
       tags: [Groceries]
       summary: Say where an item really is
       description: |
-        Remembered for this store. With neither `aisle` nor `department`, the server
+        Remembered for that store. With neither `aisle` nor `department`, the server
         forgets what it knew and looks the item up again next time.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -330,8 +331,50 @@ paths:
                 item: { type: string, description: As written in the note. }
                 aisle: { type: integer, minimum: 0 }
                 department: { enum: [produce, deli, bakery, meat, dairy, frozen] }
+                store: { type: string, pattern: "^[A-Za-z0-9]{1,20}$", description: "The `id` of the store it is in. Without it, the one in the server's settings." }
       responses:
         "200": { $ref: "#/components/responses/Done" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/groceries/stores:
+    get:
+      tags: [Groceries]
+      summary: Stores to choose from
+      description: |
+        Kroger's, under all its names, within 15 miles of a point: the nearest first, at
+        most 50. Only with `stores` in the feature `groceries`. Kroger gets the point as
+        sent, so round it.
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: number, minimum: -90, maximum: 90 }
+        - name: lon
+          in: query
+          required: true
+          schema: { type: number, minimum: -180, maximum: 180 }
+      responses:
+        "200":
+          description: The stores.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stores]
+                properties:
+                  stores:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, address, latitude, longitude]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        address: { type: string, description: On one line. }
+                        latitude: { type: number }
+                        longitude: { type: number }
+              examples:
+                two stores: { externalValue: examples/stores.json }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/alerts/dismissed:
@@ -536,6 +579,7 @@ components:
             | `too_many_requests` | 429 | Only for requests without a valid token |
             | `internal` | 500 | A fault in the server |
             | `model_failed` | 502 | The model or speech recognition didn't answer |
+            | `stores_failed` | 502 | The search for stores didn't work |
             | `not_set_up` | 503 | This server doesn't have that feature |
             | `busy` | 503 | Try again shortly |
           enum:
@@ -552,6 +596,7 @@ components:
             - too_many_requests
             - internal
             - model_failed
+            - stores_failed
             - not_set_up
             - busy
 
@@ -595,11 +640,16 @@ components:
             groceries:
               type: object
               description: "`/v1/groceries`"
-              required: [aisles]
+              required: [aisles, stores]
               properties:
                 aisles:
                   type: boolean
-                  description: Whether aisles are looked up in a store. If not, only departments.
+                  description: |
+                    Whether aisles are looked up for a list sent without a `store`. If not,
+                    only departments.
+                stores:
+                  type: boolean
+                  description: Whether `/v1/groceries/stores` finds stores to choose from.
             notifications:
               type: object
               description: "`PUT /v1/devices/me/push`. Without it, don't ask to send notifications."
@@ -817,8 +867,9 @@ components:
           description: Whose aisles these are, if known.
           oneOf:
             - type: object
-              required: [name, address]
+              required: [id, name, address]
               properties:
+                id: { type: string }
                 name: { type: string }
                 address: { type: string, description: On one line. }
             - type: "null"

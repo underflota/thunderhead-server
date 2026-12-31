@@ -1,0 +1,12 @@
+{
+  "stores": [
+    {
+      "id": "62000001", "name": "Corner Market", "address": "1 Main St, Springfield",
+      "latitude": 39.8012, "longitude": -89.6437
+    },
+    {
+      "id": "62000002", "name": "Hilltop Market", "address": "80 Oak Ave, Springfield",
+      "latitude": 39.7721, "longitude": -89.6844
+    }
+  ]
+}

@@ -86,7 +86,8 @@ alert_log    (task_id, due_at, channel, last_point, clear_owed, ...)  -- §5
 state        (key, value)       -- pairing code, summaries sent
 devices      (id AUTOINCREMENT, name, kind 'phone'|'watch', token_hash,
               added_by, push_token, push_env, ...)                    -- §9.11
-groceries    (item, search, guess, place, store)               -- §9.13
+groceries    (item, search, guess)                             -- §9.13
+corrections  (item, store, place)                              -- §9.13
 lookups      (search, store, place, product, looked_up)        -- §9.13
 stores       (id, name, address, looked_up)                    -- §9.13
 ```
@@ -505,7 +506,11 @@ The note stays as it was.
   "spinach dip". For a vague one it makes its best guess, from the rest of the list and
   the meals: "Other chips" beside Ruffles → "tortilla chips". It also guesses a department.
   The list keeps the user's own words, with that guess (`meaning`) beside them.
-* **Aisles come from Kroger's public API**, for `[groceries] store`. Search results can
+* **Aisles come from Kroger's public API**, for the store the request names, or else
+  `[groceries] store`. The server doesn't remember a choice: the app sends it each time.
+  `GET /v1/groceries/stores` finds stores around a point to choose from, only Kroger's,
+  since there are no aisles for any other. The order of the walk (`order`) is one setting
+  for all of them. Search results can
   start with something odd, so the first ten vote, the most relevant counting most.
   Checkout displays and the gas station shop don't count. The product is returned too, to
   show up a wrong match.
@@ -516,11 +521,13 @@ The note stays as it was.
   or was last asked about 6 months ago; "nothing found" is kept as long. If Kroger can't
   be reached, an old answer is used. The store's own name and address, shown above the
   list, are kept as long (`stores`).
-* **What an item means is remembered** by its wording, and so is a correction, for the
-  store it was made in. "Look it up again" in the app forgets the meaning, the correction
-  and Kroger's answer.
+* **What an item means is remembered** by its wording, and so is a correction, for each
+  store by itself. "Look it up again" in the app forgets the meaning, and the correction
+  and Kroger's answer for that store.
 * **If Kroger or the model fails**, the list still comes, with a `problem` to show.
-* Kroger sees search words and the store's number, never the note.
+* Kroger sees search words and the store's number, never the note. When someone looks for
+  a store it also sees the point searched around, which the app rounds to about a
+  kilometer.
 * **The sorted list stays on the phone**, so ticking things off needs no signal.
 
 ### 9.14 Pushes go through a relay

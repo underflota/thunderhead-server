@@ -1,5 +1,5 @@
 {
-  "store": {"name": "Corner Market", "address": "1 Main St, Springfield"},
+  "store": {"id": "62000001", "name": "Corner Market", "address": "1 Main St, Springfield"},
   "groups": [
     {
       "title": "Produce", "elsewhere": false,

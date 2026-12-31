@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use serde::Serialize;
 use serde_json::Value;
 use thunderhead::groceries::{Department, Place};
 
@@ -24,6 +25,21 @@ pub struct Kroger {
     secret: String,
     /// The current access token, and when to get another.
     token: Mutex<Option<(String, Instant)>>,
+}
+
+/// How far to look for stores, in miles, and how many to show on a map.
+const RADIUS: &str = "15";
+const NEARBY: &str = "50";
+
+/// A store to choose.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Nearby {
+    pub id: String,
+    pub name: String,
+    /// On one line.
+    pub address: String,
+    pub latitude: f64,
+    pub longitude: f64,
 }
 
 /// Where a search led.
@@ -160,6 +176,37 @@ impl Kroger {
             })
             .unwrap_or_default())
     }
+
+    /// Stores around a point, the nearest first.
+    pub fn stores_near(&self, latitude: f64, longitude: f64) -> Result<Vec<Nearby>> {
+        let reply = self.get(
+            "/locations",
+            &[
+                ("filter.lat.near", &latitude.to_string()),
+                ("filter.lon.near", &longitude.to_string()),
+                ("filter.radiusInMiles", RADIUS),
+                ("filter.limit", NEARBY),
+            ],
+        )?;
+        let all = reply["data"].as_array();
+        Ok(all.into_iter().flatten().filter_map(nearby).collect())
+    }
+}
+
+/// `None` if it can't be put on a map, or isn't somewhere to buy groceries.
+fn nearby(s: &Value) -> Option<Nearby> {
+    let name = s["name"].as_str()?;
+    let lower = name.to_lowercase();
+    if ["fuel", "jeweler"].iter().any(|w| lower.contains(w)) {
+        return None;
+    }
+    Some(Nearby {
+        id: s["locationId"].as_str()?.into(),
+        name: name.into(),
+        address: address(&s["address"]),
+        latitude: s["geolocation"]["latitude"].as_f64()?,
+        longitude: s["geolocation"]["longitude"].as_f64()?,
+    })
 }
 
 /// "1 Main St, Springfield, IL 62701", or as much of it as there is.
@@ -278,6 +325,23 @@ pub mod tests {
                        "zipCode": "62701", "county": "JEFFERSON"});
         assert_eq!(address(&a), "1 Main St, Springfield, IL 62701");
         assert_eq!(address(&json!({"city": "Springfield"})), "Springfield");
+    }
+
+    #[test]
+    fn only_grocery_stores_that_fit_on_a_map_are_offered() {
+        let store = json!({"locationId": "62000001", "name": "Corner Market",
+            "address": {"addressLine1": "1 Main St", "city": "Springfield"},
+            "geolocation": {"latitude": 39.8, "longitude": -89.6, "latLng": "39.8,-89.6"}});
+        let found = nearby(&store).unwrap();
+        assert_eq!((found.latitude, found.longitude), (39.8, -89.6));
+        assert_eq!(found.address, "1 Main St, Springfield");
+        let but = |field: &str, value: Value| {
+            let mut s = store.clone();
+            s[field] = value;
+            nearby(&s)
+        };
+        assert_eq!(but("name", json!("Corner Market Fuel Center")), None);
+        assert_eq!(but("geolocation", Value::Null), None);
     }
 
     #[test]

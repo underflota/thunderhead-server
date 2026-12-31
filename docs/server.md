@@ -38,7 +38,8 @@ from outside, through Tailscale Funnel (design.md §9.11).
   Apple pass them on, and see only the device's push address, whether it is a phone or a
   watch, and when. The keys are in the database, like the tasks themselves.
 * **Grocery lists** stay on the server and the phone. Kroger gets the products searched
-  for and the store's number, never the note.
+  for and the store's number, never the note. Looking for another store also sends it
+  roughly where.
 * **Kroger's secret** (`kroger_secret`) is stored like the API token.
 * **Service isolation:** dedicated `todo` system user; systemd hardening
   (`ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges`, `PrivateTmp`,

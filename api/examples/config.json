@@ -5,7 +5,7 @@
   "features": {
     "chat": {},
     "speech": {"max_seconds": 30},
-    "groceries": {"aisles": true},
+    "groceries": {"aisles": true, "stores": true},
     "notifications": {}
   }
 }

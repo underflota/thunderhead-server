@@ -21,7 +21,7 @@ use thunderhead::groceries::{Department, Item, Known, Lookup, Place, Shop, plain
 use thunderhead::timeparse::FORMAT;
 
 use crate::config::{Config, GroceriesConfig};
-use crate::kroger::Kroger;
+use crate::kroger::{Kroger, Nearby};
 use crate::ollama::Ollama;
 
 /// Items the model is asked about at once: its answers are capped in length.
@@ -136,7 +136,19 @@ impl Groceries {
         self.kroger.is_some() && !self.config.store.is_empty()
     }
 
-    pub fn sort(&self, db: &Db, text: &str) -> Result<List> {
+    /// Stores to choose from around a point. `None` if there is no choice here.
+    pub fn stores_near(&self, latitude: f64, longitude: f64) -> Option<Result<Vec<Nearby>>> {
+        let kroger = self.kroger.as_ref()?;
+        Some(kroger.stores_near(latitude, longitude))
+    }
+
+    pub fn has_stores(&self) -> bool {
+        self.kroger.is_some()
+    }
+
+    /// Sorts a note for `store`, or for the one in the settings.
+    pub fn sort(&self, db: &Db, text: &str, store: Option<&str>) -> Result<List> {
+        let at = store.unwrap_or(&self.config.store);
         let note = read(text, &self.config.other_stores);
         if note.items.len() > MAX_ITEMS {
             return Err(TooManyItems.into());
@@ -144,20 +156,30 @@ impl Groceries {
         let here: Vec<&Item> = note.items.iter().filter(|i| i.store.is_none()).collect();
         let mut problem = None;
         let known = self.understand(db, &here, &note.meals, &mut problem)?;
+        let mut said = Vec::new();
+        for item in &here {
+            said.push(db.correction(&item.text, at)?);
+        }
         let mut unreached = None;
-        let lookups = self.look_up(db, &known, &mut unreached)?;
-        let store = self.shop(db, unreached.is_none())?;
+        let searches: Vec<&str> = known
+            .iter()
+            .zip(&said)
+            .filter(|(_, said)| said.is_none())
+            .map(|(k, _)| k.search.as_str())
+            .collect();
+        let lookups = self.look_up(db, at, &searches, &mut unreached)?;
+        let store = self.shop(db, at, unreached.is_none())?;
         let problem = unreached.or(problem);
 
-        let mut known = known.into_iter();
+        let mut known = known.into_iter().zip(said);
         let mut placed: Vec<(Spot, String, Entry)> = Vec::new();
         for item in &note.items {
             let (spot, title, meaning, product) = match &item.store {
                 Some(s) => (Spot::Elsewhere(s.clone()), s.clone(), None, None),
                 None => {
-                    let k = known.next().expect("one for each item");
-                    let (place, product) = match (self.said(&k), lookups.get(&k.search)) {
-                        (Some(place), _) => (Some(place.clone()), None),
+                    let (k, said) = known.next().expect("one for each item");
+                    let (place, product) = match (said, lookups.get(&k.search)) {
+                        (Some(place), _) => (Some(place), None),
                         (None, Some(l)) => (l.place.clone(), l.product.clone()),
                         (None, None) => (None, None),
                     };
@@ -194,13 +216,6 @@ impl Groceries {
             meals: note.meals,
             problem,
         })
-    }
-
-    /// Where someone said it is in this store.
-    fn said<'a>(&self, k: &'a Known) -> Option<&'a Place> {
-        k.place
-            .as_ref()
-            .filter(|_| k.store.as_deref() == Some(self.config.store.as_str()))
     }
 
     fn spot(&self, item: &Item, guess: Option<Department>, place: Option<Place>) -> (Spot, String) {
@@ -286,18 +301,17 @@ impl Groceries {
     fn look_up(
         &self,
         db: &Db,
-        known: &[Known],
+        store: &str,
+        searches: &[&str],
         problem: &mut Option<String>,
     ) -> Result<HashMap<String, Lookup>> {
-        let store = &self.config.store;
         let mut lookups = HashMap::new();
         let Some(kroger) = self.kroger.as_ref().filter(|_| !store.is_empty()) else {
             return Ok(lookups);
         };
         let now = clock::now();
         let mut due: Vec<&str> = Vec::new();
-        for k in known.iter().filter(|k| self.said(k).is_none()) {
-            let search = k.search.as_str();
+        for search in searches.iter().copied() {
             if search.len() < 3 || lookups.contains_key(search) || due.contains(&search) {
                 continue;
             }
@@ -356,8 +370,7 @@ impl Groceries {
 
     /// The store's name and address: kept, or asked for if new or too old, and
     /// if `ask`. The list doesn't need it, so failing is no problem.
-    fn shop(&self, db: &Db, ask: bool) -> Result<Option<Shop>> {
-        let id = &self.config.store;
+    fn shop(&self, db: &Db, id: &str, ask: bool) -> Result<Option<Shop>> {
         let Some(kroger) = self.kroger.as_ref().filter(|_| !id.is_empty()) else {
             return Ok(None);
         };
@@ -369,11 +382,12 @@ impl Groceries {
         match kroger.store(id) {
             Ok((name, address)) => {
                 let shop = Shop {
+                    id: id.into(),
                     name,
                     address,
                     looked_up: now.format(FORMAT).to_string(),
                 };
-                db.save_shop(id, &shop)?;
+                db.save_shop(&shop)?;
                 Ok(Some(shop))
             }
             Err(e) => {
@@ -383,32 +397,32 @@ impl Groceries {
         }
     }
 
-    /// Remembers where someone said an item is, or (`None`) forgets all about
-    /// it, so that the model and the store are both asked again.
-    pub fn correct(&self, db: &Db, item: &str, place: Option<Place>) -> Result<()> {
-        let known = db.grocery(item)?;
-        let Some(place) = place else {
-            if let Some(k) = known {
-                db.forget_lookup(&k.search, &self.config.store)?;
-            }
-            // Its own words were searched for, if the model was down.
-            db.forget_lookup(&searchable(item), &self.config.store)?;
-            return db.forget_grocery(item);
-        };
-        let mut k = known.unwrap_or_else(|| blank(searchable(item), None));
-        k.store = Some(self.config.store.clone());
-        k.place = Some(place);
-        db.save_grocery(item, &k)
+    /// Remembers where someone said an item is in `store`, or (`None`) forgets
+    /// that and what the item means, so that the model and the store are both
+    /// asked again. What was said of other stores stays.
+    pub fn correct(
+        &self,
+        db: &Db,
+        item: &str,
+        place: Option<Place>,
+        store: Option<&str>,
+    ) -> Result<()> {
+        let store = store.unwrap_or(&self.config.store);
+        if let Some(place) = place {
+            return db.save_correction(item, store, &place);
+        }
+        if let Some(k) = db.grocery(item)? {
+            db.forget_lookup(&k.search, store)?;
+        }
+        // Its own words were searched for, if the model was down.
+        db.forget_lookup(&searchable(item), store)?;
+        db.forget_correction(item, store)?;
+        db.forget_grocery(item)
     }
 }
 
 fn blank(search: String, guess: Option<Department>) -> Known {
-    Known {
-        search,
-        guess,
-        place: None,
-        store: None,
-    }
+    Known { search, guess }
 }
 
 /// Whether to ask the store again.
@@ -455,7 +469,7 @@ pub fn sort_stdin(config: &Config) -> Result<()> {
     std::io::stdin().read_to_string(&mut text)?;
     let ollama = Arc::new(Ollama::new(config.llm.clone()));
     let groceries = Groceries::new(&config.groceries, ollama)?;
-    let list = groceries.sort(&Db::open(&config.database.path)?, &text)?;
+    let list = groceries.sort(&Db::open(&config.database.path)?, &text, None)?;
     if !groceries.has_aisles() {
         eprintln!("(No aisles: [groceries] needs kroger_client_id and store.)\n");
     }
@@ -592,7 +606,7 @@ pub mod tests {
     fn a_list_is_sorted_and_the_answers_remembered() {
         let (address, seen) = server(both);
         let (g, db) = (groceries(&address, true), Db::open(":memory:").unwrap());
-        let list = g.sort(&db, NOTE).unwrap();
+        let list = g.sort(&db, NOTE, None).unwrap();
         assert_eq!(
             outline(&list),
             [
@@ -622,7 +636,7 @@ pub mod tests {
             "the model, a token, five searches, one with fewer words, and the store"
         );
 
-        let again = g.sort(&db, NOTE).unwrap();
+        let again = g.sort(&db, NOTE, None).unwrap();
         assert_eq!(seen.lock().unwrap().len(), 9, "nothing is asked twice");
         assert_eq!(again.store.unwrap().name, "King Soopers");
     }
@@ -631,25 +645,44 @@ pub mod tests {
     fn a_correction_sticks_until_taken_back() {
         let (address, _) = server(both);
         let (g, db) = (groceries(&address, true), Db::open(":memory:").unwrap());
-        g.sort(&db, "Chips").unwrap();
-        g.correct(&db, "chips", Some(Place::Aisle(3))).unwrap();
-        assert_eq!(g.sort(&db, "Chips").unwrap().groups[0].title, "Aisle 3");
-        g.correct(&db, "chips", None).unwrap();
+        g.sort(&db, "Chips", None).unwrap();
+        g.correct(&db, "chips", Some(Place::Aisle(3)), None)
+            .unwrap();
+        assert_eq!(
+            g.sort(&db, "Chips", None).unwrap().groups[0].title,
+            "Aisle 3"
+        );
+        g.correct(&db, "chips", None, None).unwrap();
         let title = |l: List| l.groups[0].title.clone();
         assert_eq!(db.grocery("Chips").unwrap(), None, "the model is asked too");
-        assert_ne!(title(g.sort(&db, "Chips").unwrap()), "Aisle 3");
-        g.correct(&db, "chips", Some(Place::Aisle(3))).unwrap();
-        let mut moved = groceries(&address, true);
-        moved.config.store = "62000002".into();
-        let list = moved.sort(&db, "Chips").unwrap();
+        assert_ne!(title(g.sort(&db, "Chips", None).unwrap()), "Aisle 3");
+        g.correct(&db, "chips", Some(Place::Aisle(3)), None)
+            .unwrap();
+        let there = Some("62000002");
+        let list = g.sort(&db, "Chips", there).unwrap();
         assert_ne!(title(list), "Aisle 3", "said of another store");
+        g.correct(&db, "chips", Some(Place::Aisle(5)), there)
+            .unwrap();
+        assert_eq!(title(g.sort(&db, "Chips", there).unwrap()), "Aisle 5");
+        assert_eq!(title(g.sort(&db, "Chips", None).unwrap()), "Aisle 3");
+    }
+
+    #[test]
+    fn the_store_asked_for_is_the_one_searched() {
+        let (address, seen) = server(both);
+        let (g, db) = (groceries(&address, true), Db::open(":memory:").unwrap());
+        g.sort(&db, "Chips", Some("62000002")).unwrap();
+        let asked = seen.lock().unwrap().clone();
+        assert!(asked.iter().any(|u| u.contains("/locations/62000002")));
+        assert!(asked.iter().any(|u| u.contains("locationId=62000002")));
+        assert!(!asked.iter().any(|u| u.contains("62000001")), "{asked:?}");
     }
 
     #[test]
     fn it_works_without_kroger_or_the_model() {
         let (address, _) = server(|_, _| (500, json!({})));
         let db = Db::open(":memory:").unwrap();
-        let list = groceries(&address, true).sort(&db, NOTE).unwrap();
+        let list = groceries(&address, true).sort(&db, NOTE, None).unwrap();
         assert_eq!(
             outline(&list)[..3],
             [
@@ -663,7 +696,7 @@ pub mod tests {
         assert_eq!(db.grocery("Chips").unwrap(), None, "a failure isn't kept");
 
         let (address, _) = server(both);
-        let list = groceries(&address, false).sort(&db, NOTE).unwrap();
+        let list = groceries(&address, false).sort(&db, NOTE, None).unwrap();
         assert_eq!(outline(&list)[1], ("Deli", vec!["Spin dip"]), "guessed");
         assert_eq!(list.problem, None);
     }
@@ -681,14 +714,14 @@ pub mod tests {
             let seen = seen.lock().unwrap();
             seen.iter().filter(|u| u.contains("/products")).count()
         };
-        let list = g.sort(&db, "Chips\nCrisps").unwrap();
+        let list = g.sort(&db, "Chips\nCrisps", None).unwrap();
         assert_eq!(outline(&list), [("Aisle 9", vec!["Chips", "Crisps"])]);
         assert_eq!(searches(), 1, "in one list");
-        let list = g.sort(&db, "Bag of chips").unwrap();
+        let list = g.sort(&db, "Bag of chips", None).unwrap();
         assert_eq!(outline(&list), [("Aisle 9", vec!["Bag of chips"])]);
         assert_eq!(searches(), 1, "in a later one, worded differently");
-        g.correct(&db, "Chips", None).unwrap();
-        g.sort(&db, "Chips").unwrap();
+        g.correct(&db, "Chips", None, None).unwrap();
+        g.sort(&db, "Chips", None).unwrap();
         assert_eq!(searches(), 2, "asked to look again");
     }
 
@@ -703,10 +736,10 @@ pub mod tests {
             ("Rolls", Department::Bakery),
             ("Salami", Department::Deli),
         ] {
-            g.correct(&db, item, Some(Place::Department(department)))
+            g.correct(&db, item, Some(Place::Department(department)), None)
                 .unwrap();
         }
-        let list = g.sort(&db, "Ham\nRolls\nSalami").unwrap();
+        let list = g.sort(&db, "Ham\nRolls\nSalami", None).unwrap();
         assert_eq!(
             outline(&list),
             [("Bakery", vec!["Rolls"]), ("Deli", vec!["Ham", "Salami"])]
@@ -720,7 +753,7 @@ pub mod tests {
             false => both(url, body),
         });
         let db = Db::open(":memory:").unwrap();
-        let list = groceries(&address, true).sort(&db, "Chips").unwrap();
+        let list = groceries(&address, true).sort(&db, "Chips", None).unwrap();
         assert!(list.problem.unwrap().contains("model"));
         assert_eq!(list.store.unwrap().name, "King Soopers");
     }
@@ -741,17 +774,23 @@ pub mod tests {
         db.save_grocery("Chips", &blank("potato chips".into(), None))
             .unwrap();
         db.save_lookup("potato chips", &store, &kept(6, 3)).unwrap();
-        assert_eq!(g.sort(&db, "Chips").unwrap().groups[0].title, "Aisle 2");
+        assert_eq!(
+            g.sort(&db, "Chips", None).unwrap().groups[0].title,
+            "Aisle 2"
+        );
         let asked = seen.lock().unwrap().clone();
         assert!(!asked.iter().any(|u| u.contains("/products")), "{asked:?}");
 
         db.save_lookup("potato chips", &store, &kept(6, -3))
             .unwrap();
         let (down, _) = server(|_, _| (500, json!({})));
-        let list = groceries(&down, true).sort(&db, "Chips").unwrap();
+        let list = groceries(&down, true).sort(&db, "Chips", None).unwrap();
         assert_eq!(list.groups[0].title, "Aisle 2", "old, but all there is");
         assert!(list.problem.is_some());
-        assert_eq!(g.sort(&db, "Chips").unwrap().groups[0].title, "Aisle 9");
+        assert_eq!(
+            g.sort(&db, "Chips", None).unwrap().groups[0].title,
+            "Aisle 9"
+        );
 
         let nothing = Lookup {
             place: None,

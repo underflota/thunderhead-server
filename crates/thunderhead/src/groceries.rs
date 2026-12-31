@@ -235,9 +235,6 @@ pub struct Known {
     pub search: String,
     /// The model's idea of the department, in case the store doesn't say.
     pub guess: Option<Department>,
-    /// Where someone said it is, and in which store.
-    pub place: Option<Place>,
-    pub store: Option<String>,
 }
 
 /// What a store answered to a search, so that it needn't be asked again.
@@ -253,6 +250,7 @@ pub struct Lookup {
 /// A store, as it calls itself.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Shop {
+    pub id: String,
     pub name: String,
     /// On one line.
     pub address: String,
@@ -260,15 +258,22 @@ pub struct Shop {
     pub looked_up: String,
 }
 
-pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn create_tables(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS groceries (
             item      TEXT PRIMARY KEY, -- as written, in plain lowercase words
             search    TEXT NOT NULL,
             guess     TEXT,             -- a department
-            place     TEXT,             -- a correction: a Place, as text (see encode)
-            store     TEXT,             -- where that holds
+            place     TEXT,             -- unused: see corrections
+            store     TEXT,
             updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS corrections (
+            item      TEXT NOT NULL,    -- as in groceries
+            store     TEXT NOT NULL,
+            place     TEXT NOT NULL,    -- a Place, as text (see encode)
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (item, store)
         );
         CREATE TABLE IF NOT EXISTS lookups (
             search    TEXT NOT NULL,    -- the words searched for
@@ -284,7 +289,28 @@ pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
             address   TEXT NOT NULL,
             looked_up TEXT NOT NULL
         );",
-    )
+    )?;
+    move_corrections(conn)
+}
+
+/// Databases from before there was a choice of store have one correction for
+/// each item, beside its meaning. Taken from there, so that one taken back
+/// later doesn't return.
+fn move_corrections(conn: &Connection) -> Result<()> {
+    let any = conn
+        .prepare("SELECT 1 FROM groceries WHERE place IS NOT NULL")?
+        .exists([])?;
+    if any {
+        conn.execute_batch(
+            "BEGIN IMMEDIATE;
+             INSERT OR IGNORE INTO corrections (item, store, place, updated_at)
+                SELECT item, store, place, updated_at FROM groceries
+                WHERE place IS NOT NULL AND store IS NOT NULL;
+             UPDATE groceries SET place = NULL, store = NULL WHERE place IS NOT NULL;
+             COMMIT;",
+        )?;
+    }
+    Ok(())
 }
 
 fn encode(place: &Place) -> String {
@@ -310,17 +336,13 @@ impl Db {
         Ok(self
             .conn
             .query_row(
-                "SELECT search, guess, place, store
-                 FROM groceries WHERE item = ?1",
+                "SELECT search, guess FROM groceries WHERE item = ?1",
                 [plain(item)],
                 |r| {
                     let guess: Option<String> = r.get(1)?;
-                    let place: Option<String> = r.get(2)?;
                     Ok(Known {
                         search: r.get(0)?,
                         guess: guess.as_deref().and_then(Department::named),
-                        place: place.as_deref().and_then(decode),
-                        store: r.get(3)?,
                     })
                 },
             )
@@ -330,14 +352,12 @@ impl Db {
     pub fn save_grocery(&self, item: &str, k: &Known) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO groceries
-                (item, search, guess, place, store, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (item, search, guess, updated_at)
+             VALUES (?1, ?2, ?3, ?4)",
             params![
                 plain(item),
                 k.search,
                 k.guess.map(Department::key),
-                k.place.as_ref().map(encode),
-                k.store,
                 timestamp()
             ],
         )?;
@@ -347,6 +367,36 @@ impl Db {
     pub fn forget_grocery(&self, item: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM groceries WHERE item = ?1", [plain(item)])?;
+        Ok(())
+    }
+
+    /// Where someone said an item is in `store`.
+    pub fn correction(&self, item: &str, store: &str) -> Result<Option<Place>> {
+        let place: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT place FROM corrections WHERE item = ?1 AND store = ?2",
+                [&plain(item), store],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(place.as_deref().and_then(decode))
+    }
+
+    pub fn save_correction(&self, item: &str, store: &str, place: &Place) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO corrections (item, store, place, updated_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![plain(item), store, encode(place), timestamp()],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_correction(&self, item: &str, store: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM corrections WHERE item = ?1 AND store = ?2",
+            [&plain(item), store],
+        )?;
         Ok(())
     }
 
@@ -392,6 +442,7 @@ impl Db {
                 [id],
                 |r| {
                     Ok(Shop {
+                        id: id.into(),
                         name: r.get(0)?,
                         address: r.get(1)?,
                         looked_up: r.get(2)?,
@@ -401,11 +452,11 @@ impl Db {
             .optional()?)
     }
 
-    pub fn save_shop(&self, id: &str, s: &Shop) -> Result<()> {
+    pub fn save_shop(&self, s: &Shop) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO stores (id, name, address, looked_up)
              VALUES (?1, ?2, ?3, ?4)",
-            params![id, s.name, s.address, s.looked_up],
+            params![s.id, s.name, s.address, s.looked_up],
         )?;
         Ok(())
     }
@@ -485,20 +536,50 @@ mod tests {
     fn what_is_known_is_kept() {
         let db = Db::open(":memory:").unwrap();
         assert_eq!(db.grocery("Spin dip").unwrap(), None);
+        let k = Known {
+            search: "spinach dip".into(),
+            guess: Some(Department::Deli),
+        };
+        db.save_grocery("Spin dip", &k).unwrap();
+        assert_eq!(db.grocery(" spin  DIP!").unwrap(), Some(k));
         for place in [
             Place::Aisle(12),
             Place::Department(Department::Deli),
             Place::Sign("Floral: front".into()),
         ] {
-            let k = Known {
-                search: "spinach dip".into(),
-                guess: Some(Department::Deli),
-                place: Some(place),
-                store: Some("62000001".into()),
-            };
-            db.save_grocery("Spin dip", &k).unwrap();
-            assert_eq!(db.grocery(" spin  DIP!").unwrap(), Some(k));
+            db.save_correction("Spin dip", "1", &place).unwrap();
+            assert_eq!(db.correction(" spin  DIP!", "1").unwrap(), Some(place));
         }
+    }
+
+    #[test]
+    fn each_store_has_its_own_corrections() {
+        let db = Db::open(":memory:").unwrap();
+        db.save_correction("Milk", "1", &Place::Aisle(3)).unwrap();
+        db.save_correction("Milk", "2", &Place::Aisle(9)).unwrap();
+        assert_eq!(db.correction("milk", "1").unwrap(), Some(Place::Aisle(3)));
+        db.forget_correction("milk", "1").unwrap();
+        assert_eq!(db.correction("milk", "1").unwrap(), None);
+        assert_eq!(db.correction("milk", "2").unwrap(), Some(Place::Aisle(9)));
+    }
+
+    #[test]
+    fn corrections_from_before_the_choice_of_store_are_moved_once() {
+        let db = Db::open(":memory:").unwrap();
+        db.conn
+            .execute_batch(
+                "INSERT INTO groceries VALUES
+                    ('milk', 'whole milk', 'dairy', 'aisle:3', '1', '2026-12-29 12:00'),
+                    ('limes', 'limes', NULL, NULL, NULL, '2026-12-29 12:00');",
+            )
+            .unwrap();
+        create_tables(&db.conn).unwrap();
+        assert_eq!(db.correction("milk", "1").unwrap(), Some(Place::Aisle(3)));
+        assert_eq!(db.correction("limes", "1").unwrap(), None);
+        assert_eq!(db.grocery("milk").unwrap().unwrap().search, "whole milk");
+        db.forget_correction("milk", "1").unwrap();
+        create_tables(&db.conn).unwrap();
+        assert_eq!(db.correction("milk", "1").unwrap(), None, "it's gone");
     }
 
     #[test]

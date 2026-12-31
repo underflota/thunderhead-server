@@ -102,12 +102,17 @@ the store:
 2. Notes asks you to confirm that you are sharing **a copy of the note**. That is what's
    wanted: Thunderhead only gets the text. The note, and who it is shared with, stay as
    they are.
-3. Thunderhead opens with the list by aisle, under the store's name and address. Tap things
+3. Thunderhead opens and asks what to do with the note. Tap **Sort grocery list**.
+4. The list comes by aisle, under the store's name and address. Tap things
    as you find them; that works without a signal, and doesn't check them off in the note.
 
 A copy doesn't follow the note. If someone adds to it, share it again: what you checked
 off in the last 12 hours stays checked. Press and hold an item to say where it really is,
-or to have it looked up again. The cart button brings the list back.
+or to have it looked up again. The cart button brings the list back, and the clock button
+there shows earlier ones.
+
+Tap the store's name to choose another Kroger store on a map. The list is sorted again for
+it, and so are later ones. This needs [Kroger set up](docs/server.md#grocery-aisles).
 
 Aisles need a free Kroger account ([server.md](docs/server.md#grocery-aisles)); without
 one, the list is sorted by department.
