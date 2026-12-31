@@ -194,14 +194,23 @@ impl Kroger {
 }
 
 /// `None` if it can't be put on a map, or isn't somewhere to buy groceries.
+/// Kroger lists its warehouses and delivery sites too, with letters in their
+/// ids ("540FC001"); a store's has only digits.
 fn nearby(s: &Value) -> Option<Nearby> {
+    let id = s["locationId"].as_str()?;
+    if !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let name = s["name"].as_str()?;
     let lower = name.to_lowercase();
-    if ["fuel", "jeweler"].iter().any(|w| lower.contains(w)) {
+    if ["fuel", "jeweler", "pharmacy"]
+        .iter()
+        .any(|w| lower.contains(w))
+    {
         return None;
     }
     Some(Nearby {
-        id: s["locationId"].as_str()?.into(),
+        id: id.into(),
         name: name.into(),
         address: address(&s["address"]),
         latitude: s["geolocation"]["latitude"].as_f64()?,
@@ -341,6 +350,8 @@ pub mod tests {
             nearby(&s)
         };
         assert_eq!(but("name", json!("Corner Market Fuel Center")), None);
+        assert_eq!(but("name", json!("Corner Market Pharmacy")), None);
+        assert_eq!(but("locationId", json!("540FC001")), None);
         assert_eq!(but("geolocation", Value::Null), None);
     }
 
